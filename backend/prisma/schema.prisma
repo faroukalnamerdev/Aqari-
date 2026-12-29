@@ -1,0 +1,30 @@
+// Aqari AI — Prisma Schema Skeleton
+// PostgreSQL datasource configured via DATABASE_URL (no hardcoded credentials).
+// TODO: Define full models, relations, indexes, and constraints per approved SRS and rules 001-BR..008-BR.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  OWNER
+  BROKER
+  ADMIN
+}
+
+// TODO: Add models for:
+// - User
+// - BrokerProfile
+// - Property
+// - PropertyImage
+// - Favorite
+// - Inquiry
+// - AiValuation
+// - Report
+// - AuditLog

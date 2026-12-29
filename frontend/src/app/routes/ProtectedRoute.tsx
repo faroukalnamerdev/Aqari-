@@ -1,5 +1,6 @@
 import React from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
+import { getAccessToken, getStoredUserRole } from '@shared/services/apiClient';
 
 export interface ProtectedRouteProps {
   isAuthenticated?: boolean;
@@ -9,20 +10,22 @@ export interface ProtectedRouteProps {
 }
 
 /**
- * RBAC-aware route guard skeleton.
- * TODO: Connect to auth feature session/context state.
+ * RBAC-aware route guard reading active session token & role from props or localStorage.
  */
 export function ProtectedRoute({
-  isAuthenticated = false,
+  isAuthenticated,
   allowedRoles,
   userRole,
   redirectTo = '/auth/login',
 }: ProtectedRouteProps): React.ReactElement {
-  if (!isAuthenticated) {
+  const authed = isAuthenticated ?? Boolean(getAccessToken());
+  const role = userRole ?? getStoredUserRole() ?? undefined;
+
+  if (!authed) {
     return <Navigate to={redirectTo} replace />;
   }
 
-  if (allowedRoles && allowedRoles.length > 0 && (!userRole || !allowedRoles.includes(userRole))) {
+  if (allowedRoles && allowedRoles.length > 0 && (!role || !allowedRoles.includes(role))) {
     return <Navigate to="/" replace />;
   }
 

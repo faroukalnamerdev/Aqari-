@@ -8,6 +8,8 @@ import { PropertiesModule } from './modules/properties/properties.module';
 import { InquiriesModule } from './modules/inquiries/inquiries.module';
 import { FavoritesModule } from './modules/favorites/favorites.module';
 import { BrokersModule } from './modules/brokers/brokers.module';
+import { DevelopersModule } from './modules/developers/developers.module';
+import { ProjectsModule } from './modules/projects/projects.module';
 import { AiValuationModule } from './modules/ai-valuation/ai-valuation.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
@@ -24,6 +26,8 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     InquiriesModule,
     FavoritesModule,
     BrokersModule,
+    DevelopersModule,
+    ProjectsModule,
     AiValuationModule,
     ReportsModule,
     AuditLogsModule,

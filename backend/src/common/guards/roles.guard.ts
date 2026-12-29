@@ -1,10 +1,15 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ROLES_KEY } from '../decorators/roles.decorator';
+import { AuthenticatedUser } from '../decorators/current-user.decorator';
 
 /**
- * Skeleton RBAC authorization guard.
- * TODO: Compare authenticated user role against route metadata.
+ * RBAC authorization guard comparing authenticated user role against @Roles() metadata.
  */
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -18,7 +23,19 @@ export class RolesGuard implements CanActivate {
     if (!requiredRoles || requiredRoles.length === 0) {
       return true;
     }
-    // TODO: Enforce role check against request.user.
-    throw new Error('RolesGuard not implemented');
+
+    const request = context.switchToHttp().getRequest<{ user?: AuthenticatedUser }>();
+    const user = request.user;
+    if (!user || !user.role) {
+      throw new ForbiddenException('Authenticated role is required to access this resource.');
+    }
+
+    if (!requiredRoles.includes(user.role)) {
+      throw new ForbiddenException(
+        `Insufficient permissions. Required role: ${requiredRoles.join(' or ')}.`,
+      );
+    }
+
+    return true;
   }
 }

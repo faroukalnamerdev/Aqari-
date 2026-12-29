@@ -7,8 +7,7 @@ import {
 } from '@nestjs/common';
 
 /**
- * Global HTTP exception filter skeleton.
- * TODO: Standardize JSON error envelope and correlate with audit/request logging.
+ * Global HTTP exception filter producing a standardized JSON error envelope.
  */
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -17,18 +16,34 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<{
       status: (code: number) => { json: (body: unknown) => void };
     }>();
-    const request = ctx.getRequest<{ url?: string }>();
+    const request = ctx.getRequest<{ url?: string; method?: string }>();
 
-    const status =
-      exception instanceof HttpException
-        ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+    const isHttpException = exception instanceof HttpException;
+    const status = isHttpException
+      ? exception.getStatus()
+      : HttpStatus.INTERNAL_SERVER_ERROR;
+
+    let message: string | string[] = 'Internal server error';
+    let error = isHttpException ? exception.name : 'InternalServerError';
+
+    if (isHttpException) {
+      const payload = exception.getResponse();
+      if (typeof payload === 'string') {
+        message = payload;
+      } else if (typeof payload === 'object' && payload !== null) {
+        const body = payload as { message?: string | string[]; error?: string };
+        message = body.message ?? exception.message;
+        error = body.error ?? error;
+      }
+    }
 
     response.status(status).json({
       statusCode: status,
+      error,
+      message,
+      method: request.method,
       path: request.url,
       timestamp: new Date().toISOString(),
-      message: 'TODO: Format exception payload',
     });
   }
 }

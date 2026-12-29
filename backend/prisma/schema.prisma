@@ -1,6 +1,5 @@
-// Aqari AI — Prisma Schema Skeleton
+// Aqari AI — Prisma Schema
 // PostgreSQL datasource configured via DATABASE_URL (no hardcoded credentials).
-// TODO: Define full models, relations, indexes, and constraints per approved SRS and rules 001-BR..008-BR.
 
 generator client {
   provider = "prisma-client-js"
@@ -15,16 +14,246 @@ enum Role {
   USER
   OWNER
   BROKER
+  DEVELOPER
   ADMIN
 }
 
-// TODO: Add models for:
-// - User
-// - BrokerProfile
-// - Property
-// - PropertyImage
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum PropertyType {
+  VILLA
+  APARTMENT
+  FLOOR
+  TOWNHOUSE
+  DUPLEX
+  OFFICE
+  COMMERCIAL
+  LAND
+}
+
+enum PropertyPurpose {
+  SALE
+  RENT
+}
+
+enum PropertyStatus {
+  DRAFT
+  PENDING
+  PUBLISHED
+  PAUSED
+  REJECTED
+  INACTIVE
+  ARCHIVED
+}
+
+enum ProjectStatus {
+  PLANNING
+  DRAFT
+  PENDING
+  ACTIVE
+  UNDER_CONSTRUCTION
+  READY
+  SOLD_OUT
+  REJECTED
+  INACTIVE
+  ARCHIVED
+}
+
+enum InquiryStatus {
+  NEW
+  OPEN
+  SCHEDULED
+  FOLLOW_UP
+  CLOSED
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String
+  phone        String?
+  avatarUrl    String?
+  role         Role     @default(USER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  brokerProfile     BrokerProfile?
+  developerProfile  DeveloperProfile?
+  ownedProperties   Property[]        @relation("PropertyOwner")
+  inquiriesSent     Inquiry[]         @relation("ClientInquiries")
+
+  @@index([role])
+  @@map("users")
+}
+
+model BrokerProfile {
+  id                String         @id @default(uuid())
+  userId            String         @unique
+  profileImage      String?
+  companyName       String?
+  licenseNumber     String?        @unique
+  licenseExpiresAt  DateTime?
+  bio               String?
+  yearsOfExperience Int            @default(0)
+  contactEmail      String?
+  contactPhone      String?
+  serviceAreas      String[]       @default([])
+  specializations   String[]       @default([])
+  approvalStatus    ApprovalStatus @default(PENDING)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  managedProperties Property[]     @relation("BrokerManagedProperties")
+
+  @@index([approvalStatus])
+  @@map("broker_profiles")
+}
+
+model DeveloperProfile {
+  id                 String         @id @default(uuid())
+  userId             String         @unique
+  companyName        String
+  companyLogo        String?
+  companyDescription String?
+  contactEmail       String?
+  contactPhone       String?
+  website            String?
+  address            String?
+  wafiLicenseNumber  String?        @unique
+  wafiExpiresAt      DateTime?
+  approvalStatus     ApprovalStatus @default(PENDING)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projects DevelopmentProject[] @relation("DeveloperProjects")
+
+  @@index([approvalStatus])
+  @@map("developer_profiles")
+}
+
+model DevelopmentProject {
+  id             String        @id @default(uuid())
+  code           String        @unique
+  developerId    String
+  name           String
+  location       String
+  city           String
+  district       String?
+  imageUrl       String?
+  description    String?
+  status         ProjectStatus @default(DRAFT)
+  reviewNotes    String?
+  totalUnits     Int           @default(0)
+  availableUnits Int           @default(0)
+  startingPrice  Decimal?      @db.Decimal(14, 2)
+  completionDate DateTime?
+  isFeatured     Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  developer  DeveloperProfile @relation("DeveloperProjects", fields: [developerId], references: [id], onDelete: Cascade)
+  properties Property[]       @relation("ProjectProperties")
+  inquiries  Inquiry[]        @relation("ProjectInquiries")
+
+  @@index([developerId, status])
+  @@index([city])
+  @@index([status])
+  @@map("development_projects")
+}
+
+model Property {
+  id             String          @id @default(uuid())
+  code           String          @unique
+  title          String
+  description    String?
+  type           PropertyType
+  purpose        PropertyPurpose @default(SALE)
+  status         PropertyStatus  @default(DRAFT)
+  price          Decimal         @db.Decimal(14, 2)
+  areaSqm        Float?
+  bedrooms       Int?
+  bathrooms      Int?
+  city           String
+  district       String?
+  address        String?
+  imageUrl       String?
+  unitLabel      String?
+  totalUnits     Int             @default(1)
+  availableUnits Int             @default(1)
+  aiMatchScore   Int?
+  aiMatchNote    String?
+  reviewNotes    String?
+  ownerId        String
+  brokerId       String?
+  projectId      String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  owner     User                @relation("PropertyOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  broker    BrokerProfile?      @relation("BrokerManagedProperties", fields: [brokerId], references: [id], onDelete: SetNull)
+  project   DevelopmentProject? @relation("ProjectProperties", fields: [projectId], references: [id], onDelete: SetNull)
+  images    PropertyImage[]
+  inquiries Inquiry[]           @relation("PropertyInquiries")
+
+  @@index([ownerId])
+  @@index([brokerId, status])
+  @@index([projectId, status])
+  @@index([city, status])
+  @@map("properties")
+}
+
+model PropertyImage {
+  id         String   @id @default(uuid())
+  propertyId String
+  url        String
+  caption    String?
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId])
+  @@map("property_images")
+}
+
+model Inquiry {
+  id              String        @id @default(uuid())
+  propertyId      String?
+  projectId       String?
+  clientId        String?
+  clientName      String
+  clientEmail     String?
+  clientPhone     String?
+  budget          Decimal?      @db.Decimal(14, 2)
+  financingType   String?
+  message         String
+  status          InquiryStatus @default(NEW)
+  responseMinutes Int?
+  respondedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  property Property?           @relation("PropertyInquiries", fields: [propertyId], references: [id], onDelete: SetNull)
+  project  DevelopmentProject? @relation("ProjectInquiries", fields: [projectId], references: [id], onDelete: SetNull)
+  client   User?               @relation("ClientInquiries", fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@index([propertyId, status])
+  @@index([projectId, status])
+  @@index([clientId])
+  @@map("inquiries")
+}
+
+// TODO (other team modules):
 // - Favorite
-// - Inquiry
 // - AiValuation
 // - Report
 // - AuditLog

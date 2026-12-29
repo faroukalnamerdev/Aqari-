@@ -10,7 +10,7 @@
     "start:prod": "node dist/main",
     "typecheck": "tsc --noEmit",
     "lint": "echo \"TODO: configure ESLint\"",
-    "test": "echo \"TODO: configure Jest\"",
+    "test": "jest",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "ts-node prisma/seed.ts"
@@ -33,7 +33,10 @@
     "@nestjs/cli": "^10.0.0",
     "@types/node": "^20.0.0",
     "@types/passport-jwt": "^4.0.1",
+    "@types/jest": "^29.5.12",
+    "jest": "^29.7.0",
     "prisma": "^5.0.0",
+    "ts-jest": "^29.1.2",
     "ts-node": "^10.9.2",
     "typescript": "^5.4.0"
   }

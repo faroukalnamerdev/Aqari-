@@ -1,0 +1,1 @@
+export { FavoritesComparePage } from './FavoritesComparePage';

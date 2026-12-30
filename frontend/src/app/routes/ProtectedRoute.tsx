@@ -13,12 +13,18 @@ export interface ProtectedRouteProps {
  * TODO: Connect to auth feature session/context state.
  */
 export function ProtectedRoute({
-  isAuthenticated = false,
+  isAuthenticated,
   allowedRoles,
   userRole,
   redirectTo = '/auth/login',
 }: ProtectedRouteProps): React.ReactElement {
-  if (!isAuthenticated) {
+  const authenticated =
+    isAuthenticated ??
+    (typeof window !== 'undefined' &&
+      (window.localStorage.getItem('aqari_access_token') !== null ||
+        window.localStorage.getItem('aqari_user') !== null));
+
+  if (!authenticated) {
     return <Navigate to={redirectTo} replace />;
   }
 

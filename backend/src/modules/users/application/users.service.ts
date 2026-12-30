@@ -9,3 +9,8 @@ import { Injectable } from '@nestjs/common';
 export class UsersService {
   // TODO: Implement application use cases.
 }
+
+export interface RequestMeta {
+  ipAddress?: string;
+  userAgent?: string;
+}

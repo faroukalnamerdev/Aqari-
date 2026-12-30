@@ -12,19 +12,237 @@ datasource db {
 }
 
 enum Role {
+  BUYER
   USER
   OWNER
   BROKER
+  DEVELOPER
   ADMIN
 }
 
-// TODO: Add models for:
-// - User
-// - BrokerProfile
-// - Property
-// - PropertyImage
-// - Favorite
-// - Inquiry
-// - AiValuation
-// - Report
-// - AuditLog
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum PropertyType {
+  APARTMENT
+  VILLA
+  DUPLEX
+  TOWNHOUSE
+  LAND
+  COMMERCIAL
+  OFFICE
+  BUILDING
+}
+
+enum ListingPurpose {
+  SALE
+  RENT
+}
+
+enum FinishingCondition {
+  LUXURY
+  SUPER_DELUXE
+  DELUXE
+  STANDARD
+  SEMI_FINISHED
+  UNFINISHED
+}
+
+enum PropertyStatus {
+  DRAFT
+  PENDING
+  PUBLISHED
+  REJECTED
+  INACTIVE
+}
+
+enum InquiryStatus {
+  NEW
+  READ
+  RESPONDED
+  CLOSED
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWING
+  RESOLVED
+  DISMISSED
+}
+
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  passwordHash  String
+  fullName      String
+  phone         String?
+  role          Role           @default(USER)
+  status        UserStatus     @default(ACTIVE)
+  brokerProfile BrokerProfile?
+  properties    Property[]
+  favorites     Favorite[]
+  inquiries     Inquiry[]
+  reports       Report[]
+  moderated     Property[]     @relation("PropertyModerator")
+  auditLogs     AuditLog[]
+  refreshTokens RefreshToken[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model BrokerProfile {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  licenseNumber String?
+  companyName   String?
+  description   String?
+  verified      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model Property {
+  id                 String              @id @default(cuid())
+  title              String
+  description        String?
+  propertyType       PropertyType
+  purpose            ListingPurpose
+  price              Decimal?            @db.Decimal(14, 2)
+  currency           String              @default("SAR")
+  city               String?
+  district           String?
+  address            String?
+  areaSqm            Decimal?            @db.Decimal(12, 2)
+  rooms              Int?
+  bathrooms          Int?
+  propertyAge        Int?
+  finishingCondition FinishingCondition?
+  facilities         String[]
+  status             PropertyStatus      @default(DRAFT)
+  moderationNote     String?
+  ownerId            String
+  owner              User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  moderatedById      String?
+  moderatedBy        User?               @relation("PropertyModerator", fields: [moderatedById], references: [id])
+  moderatedAt        DateTime?
+  images             PropertyImage[]
+  favorites          Favorite[]
+  inquiries          Inquiry[]
+  reports            Report[]
+  aiValuations       AiValuation[]
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([ownerId])
+  @@index([status])
+  @@index([city])
+  @@index([purpose])
+  @@index([propertyType])
+}
+
+model PropertyImage {
+  id           String   @id @default(cuid())
+  propertyId   String
+  property     Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  storageKey   String
+  url          String
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  isPrimary    Boolean  @default(false)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  @@index([propertyId])
+}
+
+model Favorite {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  propertyId String
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, propertyId])
+  @@index([propertyId])
+}
+
+model Inquiry {
+  id         String        @id @default(cuid())
+  propertyId String
+  property   Property      @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  senderId   String
+  sender     User          @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  message    String
+  contact    String?
+  status     InquiryStatus @default(NEW)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  @@index([propertyId])
+  @@index([senderId])
+  @@index([status])
+}
+
+model AiValuation {
+  id             String   @id @default(cuid())
+  propertyId     String
+  property       Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  estimatedValue Decimal  @db.Decimal(14, 2)
+  currency       String
+  confidence     Decimal? @db.Decimal(5, 4)
+  explanation    String?
+  modelVersion   String?
+  createdAt      DateTime @default(now())
+
+  @@index([propertyId])
+}
+
+model Report {
+  id         String       @id @default(cuid())
+  propertyId String
+  property   Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  reporterId String
+  reporter   User         @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+  reason     String
+  details    String?
+  status     ReportStatus @default(OPEN)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@index([propertyId])
+  @@index([reporterId])
+  @@index([status])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+}

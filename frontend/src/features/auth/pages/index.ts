@@ -1,6 +1,4 @@
-/**
- * Feature: auth — pages/
- * Purpose: Route-level page components.
- * TODO: Export pages modules here.
- */
-export {};
+export * from './LoginPage';
+export * from './RegisterPage';
+export * from './ForgotPasswordPage';
+export * from './ResetPasswordPage';

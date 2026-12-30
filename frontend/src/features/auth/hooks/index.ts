@@ -1,6 +1,1 @@
-/**
- * Feature: auth — hooks/
- * Purpose: Custom React hooks for this feature.
- * TODO: Export hooks modules here.
- */
-export {};
+export { useAuth } from '@app/providers/AuthContext';

@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { ListingPurpose, PropertyStatus, PropertyType, Role } from '@prisma/client';
+import { PropertyPurpose, PropertyStatus, PropertyType, Role } from '@prisma/client';
 import { AuthenticatedUser } from '../../../../common/types/authenticated-user.interface';
 
 export const PROPERTY_MANAGER_ROLES: readonly Role[] = [
@@ -13,19 +13,19 @@ export const MAX_IMAGES_PER_PROPERTY = 12;
 
 export interface PropertyOwnershipSnapshot {
   id: string;
-  ownerId: string;
+  owner_id: string;
   status: PropertyStatus;
-  moderatedAt: Date | null;
 }
 
 export interface PropertyCompletenessSnapshot {
   title?: string | null;
   description?: string | null;
-  propertyType?: PropertyType | null;
-  purpose?: ListingPurpose | null;
+  property_type?: PropertyType | null;
+  purpose?: PropertyPurpose | null;
   price?: unknown;
-  city?: string | null;
-  areaSqm?: unknown;
+  location_city?: string | null;
+  location_district?: string | null;
+  area_sqm?: unknown;
 }
 
 /**
@@ -33,19 +33,19 @@ export interface PropertyCompletenessSnapshot {
  * can modify, delete, manage images, or view private inquiries for a property.
  */
 export function assertCanManageProperty(
-  property: Pick<PropertyOwnershipSnapshot, 'ownerId'>,
+  property: Pick<PropertyOwnershipSnapshot, 'owner_id'>,
   actor: Pick<AuthenticatedUser, 'id' | 'role'>,
 ): void {
   if (actor.role === Role.ADMIN) {
     return;
   }
-  if (!PROPERTY_MANAGER_ROLES.includes(actor.role) || property.ownerId !== actor.id) {
+  if (!PROPERTY_MANAGER_ROLES.includes(actor.role) || property.owner_id !== actor.id) {
     throw new ForbiddenException('You do not have permission to manage this property.');
   }
 }
 
 /**
- * Ensures a listing has all required fields before leaving DRAFT/REJECTED for review.
+ * Ensures a listing has all required fields before submitting for review (PENDING).
  */
 export function assertReadyForSubmission(property: PropertyCompletenessSnapshot): void {
   const missing: string[] = [];
@@ -55,21 +55,24 @@ export function assertReadyForSubmission(property: PropertyCompletenessSnapshot)
   if (!property.description || property.description.trim().length < 10) {
     missing.push('description');
   }
-  if (!property.propertyType) {
+  if (!property.property_type) {
     missing.push('propertyType');
   }
   if (!property.purpose) {
     missing.push('purpose');
   }
-  const priceNum = property.price !== null && property.price !== undefined ? Number(property.price) : NaN;
+  const priceNum =
+    property.price !== null && property.price !== undefined ? Number(property.price) : NaN;
   if (!Number.isFinite(priceNum) || priceNum <= 0) {
     missing.push('price');
   }
-  if (!property.city || property.city.trim().length < 2) {
+  if (!property.location_city || property.location_city.trim().length < 2) {
     missing.push('city');
   }
   const areaNum =
-    property.areaSqm !== null && property.areaSqm !== undefined ? Number(property.areaSqm) : NaN;
+    property.area_sqm !== null && property.area_sqm !== undefined
+      ? Number(property.area_sqm)
+      : NaN;
   if (!Number.isFinite(areaNum) || areaNum <= 0) {
     missing.push('areaSqm');
   }
@@ -82,8 +85,8 @@ export function assertReadyForSubmission(property: PropertyCompletenessSnapshot)
 }
 
 /**
- * Resolves and validates a requested status transition based on caller role and review history.
- * Non-admin owners cannot self-publish unreviewed listings.
+ * Resolves and validates a requested status transition based on caller role.
+ * Non-admin owners cannot directly self-publish unreviewed listings.
  */
 export function resolvePropertyStatusTransition(
   current: PropertyOwnershipSnapshot,
@@ -111,24 +114,9 @@ export function resolvePropertyStatusTransition(
     );
   }
 
-  // Owners may revert pending/inactive listings back to draft
-  if (requested === PropertyStatus.DRAFT) {
-    if (
-      current.status === PropertyStatus.PENDING ||
-      current.status === PropertyStatus.INACTIVE ||
-      current.status === PropertyStatus.REJECTED
-    ) {
-      return PropertyStatus.DRAFT;
-    }
-    throw new BadRequestException(
-      `Cannot move a ${current.status} property back to DRAFT.`,
-    );
-  }
-
-  // Owners may submit DRAFT or REJECTED listings for review
+  // Owners may submit INACTIVE or REJECTED listings for review (PENDING)
   if (requested === PropertyStatus.PENDING) {
     if (
-      current.status === PropertyStatus.DRAFT ||
       current.status === PropertyStatus.REJECTED ||
       current.status === PropertyStatus.INACTIVE
     ) {
@@ -139,12 +127,8 @@ export function resolvePropertyStatusTransition(
     );
   }
 
-  // Owners activating an INACTIVE listing:
-  // restore PUBLISHED only if it was previously reviewed/moderated; otherwise require review (PENDING).
+  // Non-admins requesting PUBLISHED on INACTIVE route through admin review (PENDING)
   if (requested === PropertyStatus.PUBLISHED) {
-    if (current.status === PropertyStatus.INACTIVE && current.moderatedAt !== null) {
-      return PropertyStatus.PUBLISHED;
-    }
     if (current.status === PropertyStatus.INACTIVE) {
       return PropertyStatus.PENDING;
     }

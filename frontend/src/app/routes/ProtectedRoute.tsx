@@ -1,29 +1,35 @@
 import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { useAuth } from '@app/providers/AuthContext';
+import { Spinner } from '@shared/components';
+import type { Role } from '@shared/types';
 
 export interface ProtectedRouteProps {
-  isAuthenticated?: boolean;
-  allowedRoles?: string[];
-  userRole?: string;
+  allowedRoles?: readonly Role[];
   redirectTo?: string;
 }
 
 /**
- * RBAC-aware route guard skeleton.
- * TODO: Connect to auth feature session/context state.
+ * RBAC-aware route guard backed by AuthContext session state.
+ * Note: Frontend checks are for UX only — authorization is always enforced on the Backend.
  */
 export function ProtectedRoute({
-  isAuthenticated = false,
   allowedRoles,
-  userRole,
   redirectTo = '/auth/login',
 }: ProtectedRouteProps): React.ReactElement {
-  if (!isAuthenticated) {
-    return <Navigate to={redirectTo} replace />;
+  const { user, isAuthenticated, isLoading } = useAuth();
+  const location = useLocation();
+
+  if (isLoading) {
+    return <Spinner label="Verifying session..." />;
   }
 
-  if (allowedRoles && allowedRoles.length > 0 && (!userRole || !allowedRoles.includes(userRole))) {
-    return <Navigate to="/" replace />;
+  if (!isAuthenticated || !user) {
+    return <Navigate to={redirectTo} state={{ from: location.pathname }} replace />;
+  }
+
+  if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
+    return <Navigate to="/unauthorized" replace />;
   }
 
   return <Outlet />;

@@ -1,6 +1,7 @@
-// Aqari AI — Prisma Schema Skeleton
-// PostgreSQL datasource configured via DATABASE_URL (no hardcoded credentials).
-// TODO: Define full models, relations, indexes, and constraints per approved SRS and rules 001-BR..008-BR.
+// Aqari AI — PostgreSQL Relational Schema (Prisma ORM)
+// Aligned with SRS v1.0.
+// DATABASE_URL must be supplied strictly via environment variables (.env).
+// Security: Never expose password_hash in API response DTOs or select projections.
 
 generator client {
   provider = "prisma-client-js"
@@ -11,20 +12,330 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// =============================================================================
+// Enums
+// =============================================================================
+
 enum Role {
-  USER
+  GUEST
+  BUYER_TENANT
   OWNER
   BROKER
+  DEVELOPER
   ADMIN
 }
 
-// TODO: Add models for:
-// - User
-// - BrokerProfile
-// - Property
-// - PropertyImage
-// - Favorite
-// - Inquiry
-// - AiValuation
-// - Report
-// - AuditLog
+enum BrokerApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PropertyPurpose {
+  SALE
+  RENT
+}
+
+enum PropertyType {
+  APARTMENT
+  VILLA
+  DUPLEX
+  TOWNHOUSE
+  LAND
+  COMMERCIAL
+  OFFICE
+  BUILDING
+}
+
+enum PropertyStatus {
+  PENDING
+  PUBLISHED
+  REJECTED
+  INACTIVE
+}
+
+enum InquiryStatus {
+  OPEN
+  REPLIED
+  CLOSED
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum ComplaintStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+// =============================================================================
+// Core Entities
+// =============================================================================
+
+model User {
+  id            String   @id @default(uuid()) @db.Uuid
+  full_name     String
+  email         String   @unique
+  phone         String?  @unique
+  password_hash String
+  role          Role     @default(BUYER_TENANT)
+  is_active     Boolean  @default(true)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  broker_profile        BrokerProfile?
+  developer_profile     DeveloperProfile?
+  properties            Property[]           @relation("PropertyOwner")
+  favorites             Favorite[]
+  sent_inquiries        Inquiry[]            @relation("InquirySender")
+  received_inquiries    Inquiry[]            @relation("InquiryReceiver")
+  ai_valuations         AiValuation[]
+  reports               Report[]             @relation("ReportReporter")
+  audit_logs            AuditLog[]           @relation("AuditAdmin")
+  refresh_tokens        RefreshToken[]
+  password_reset_tokens PasswordResetToken[]
+  complaints            Complaint[]          @relation("ComplaintAuthor")
+  resolved_complaints   Complaint[]          @relation("ComplaintResolver")
+  updated_settings      SystemSetting[]      @relation("SettingUpdater")
+
+  @@index([role])
+  @@index([is_active])
+  @@map("users")
+}
+
+model BrokerProfile {
+  id               String               @id @default(uuid()) @db.Uuid
+  user_id          String               @unique @db.Uuid
+  service_areas    String[]             @default([])
+  specializations  String[]             @default([])
+  experience_years Int
+  license_number   String?
+  approval_status  BrokerApprovalStatus @default(PENDING)
+  created_at       DateTime             @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([approval_status])
+  @@map("broker_profiles")
+}
+
+model DeveloperProfile {
+  id                      String   @id @default(uuid()) @db.Uuid
+  user_id                 String   @unique @db.Uuid
+  company_name            String
+  commercial_registration String?
+  verified_status         Boolean  @default(false)
+  created_at              DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([verified_status])
+  @@map("developer_profiles")
+}
+
+model Property {
+  id                String          @id @default(uuid()) @db.Uuid
+  owner_id          String          @db.Uuid
+  title             String
+  description       String
+  purpose           PropertyPurpose
+  property_type     PropertyType
+  price             Decimal         @db.Decimal(14, 2)
+  currency          String          @default("SAR")
+  area_sqm          Decimal         @db.Decimal(10, 2)
+  rooms             Int
+  age_years         Int
+  location_city     String
+  location_district String
+  status            PropertyStatus  @default(PENDING)
+  created_at        DateTime        @default(now())
+  updated_at        DateTime        @updatedAt
+
+  owner         User            @relation("PropertyOwner", fields: [owner_id], references: [id], onDelete: Restrict)
+  images        PropertyImage[]
+  favorites     Favorite[]
+  inquiries     Inquiry[]
+  ai_valuations AiValuation[]
+  reports       Report[]
+
+  @@index([status, purpose, location_city])
+  @@index([owner_id])
+  @@map("properties")
+}
+
+model PropertyImage {
+  id          String   @id @default(uuid()) @db.Uuid
+  property_id String   @db.Uuid
+  url         String
+  mime_type   String
+  size_bytes  Int
+  is_primary  Boolean  @default(false)
+  created_at  DateTime @default(now())
+
+  property Property @relation(fields: [property_id], references: [id], onDelete: Cascade)
+
+  @@index([property_id])
+  @@index([property_id, is_primary])
+  @@map("property_images")
+}
+
+model Favorite {
+  id          String   @id @default(uuid()) @db.Uuid
+  user_id     String   @db.Uuid
+  property_id String   @db.Uuid
+  created_at  DateTime @default(now())
+
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  property Property @relation(fields: [property_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, property_id])
+  @@index([property_id])
+  @@map("favorites")
+}
+
+model Inquiry {
+  id          String        @id @default(uuid()) @db.Uuid
+  property_id String?       @db.Uuid
+  sender_id   String        @db.Uuid
+  receiver_id String        @db.Uuid
+  message     String
+  status      InquiryStatus @default(OPEN)
+  created_at  DateTime      @default(now())
+
+  property Property? @relation(fields: [property_id], references: [id], onDelete: SetNull)
+  sender   User      @relation("InquirySender", fields: [sender_id], references: [id], onDelete: Restrict)
+  receiver User      @relation("InquiryReceiver", fields: [receiver_id], references: [id], onDelete: Restrict)
+
+  @@index([receiver_id, status])
+  @@index([property_id])
+  @@index([sender_id])
+  @@map("inquiries")
+}
+
+model AiValuation {
+  id                      String   @id @default(uuid()) @db.Uuid
+  user_id                 String?  @db.Uuid
+  property_id             String?  @db.Uuid
+  estimated_min           Decimal  @db.Decimal(14, 2)
+  estimated_max           Decimal  @db.Decimal(14, 2)
+  currency                String   @default("SAR")
+  confidence_score        Decimal  @db.Decimal(5, 4)
+  model_version           String
+  disclaimer_acknowledged Boolean  @default(false)
+  inputs_json             Json
+  created_at              DateTime @default(now())
+
+  user     User?     @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  property Property? @relation(fields: [property_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id])
+  @@index([property_id])
+  @@map("ai_valuations")
+}
+
+model Report {
+  id          String       @id @default(uuid()) @db.Uuid
+  reporter_id String       @db.Uuid
+  property_id String       @db.Uuid
+  reason      String
+  status      ReportStatus @default(OPEN)
+  created_at  DateTime     @default(now())
+
+  reporter User     @relation("ReportReporter", fields: [reporter_id], references: [id], onDelete: Restrict)
+  property Property @relation(fields: [property_id], references: [id], onDelete: Cascade)
+
+  @@index([property_id])
+  @@index([reporter_id])
+  @@index([status])
+  @@map("reports")
+}
+
+model AuditLog {
+  id            String   @id @default(uuid()) @db.Uuid
+  admin_id      String   @db.Uuid
+  action        String
+  target_entity String
+  target_id     String
+  metadata_json Json?
+  created_at    DateTime @default(now())
+
+  admin User @relation("AuditAdmin", fields: [admin_id], references: [id], onDelete: Restrict)
+
+  @@index([admin_id])
+  @@index([target_entity, target_id])
+  @@index([created_at])
+  @@map("audit_logs")
+}
+
+// =============================================================================
+// Supporting Auth & Admin Tables (preserve working Auth, Complaints & Settings)
+// =============================================================================
+
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  user_id    String    @db.Uuid
+  token_hash String    @unique
+  expires_at DateTime
+  revoked_at DateTime?
+  created_at DateTime  @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([expires_at])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  user_id    String    @db.Uuid
+  token_hash String    @unique
+  expires_at DateTime
+  used_at    DateTime?
+  created_at DateTime  @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([expires_at])
+  @@map("password_reset_tokens")
+}
+
+model Complaint {
+  id              String          @id @default(uuid()) @db.Uuid
+  user_id         String          @db.Uuid
+  subject         String
+  description     String
+  category        String?
+  status          ComplaintStatus @default(OPEN)
+  resolution_note String?
+  resolved_by_id  String?         @db.Uuid
+  resolved_at     DateTime?
+  created_at      DateTime        @default(now())
+  updated_at      DateTime        @updatedAt
+
+  user        User  @relation("ComplaintAuthor", fields: [user_id], references: [id], onDelete: Cascade)
+  resolved_by User? @relation("ComplaintResolver", fields: [resolved_by_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id])
+  @@index([status])
+  @@index([created_at])
+  @@map("complaints")
+}
+
+model SystemSetting {
+  key           String   @id
+  value         Json
+  description   String?
+  updated_by_id String?  @db.Uuid
+  updated_at    DateTime @updatedAt
+
+  updated_by User? @relation("SettingUpdater", fields: [updated_by_id], references: [id], onDelete: SetNull)
+
+  @@map("system_settings")
+}

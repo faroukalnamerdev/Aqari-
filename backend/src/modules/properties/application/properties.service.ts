@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, PropertyStatus, Role } from '@prisma/client';
+import * as path from 'path';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import {
   StorageService,
@@ -33,12 +34,12 @@ import {
 
 const PROPERTY_INCLUDE = {
   images: {
-    orderBy: [{ isPrimary: 'desc' as const }, { sortOrder: 'asc' as const }, { createdAt: 'asc' as const }],
+    orderBy: [{ is_primary: 'desc' as const }, { created_at: 'asc' as const }],
   },
   owner: {
     select: {
       id: true,
-      fullName: true,
+      full_name: true,
       email: true,
       phone: true,
       role: true,
@@ -52,20 +53,150 @@ const PROPERTY_INCLUDE = {
   },
 } satisfies Prisma.PropertyInclude;
 
-function normalizeFacilities(facilities?: string[]): string[] {
-  if (!facilities) return [];
-  const seen = new Set<string>();
-  const cleaned: string[] = [];
-  for (const item of facilities) {
-    const trimmed = item.trim();
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      cleaned.push(trimmed);
-    }
+function deriveStorageKey(url: string): string {
+  const withoutOrigin = url.replace(/^https?:\/\/[^/]+/i, '');
+  return withoutOrigin.replace(/^\/?uploads\//i, '').replace(/^\/+/, '');
+}
+
+function mapPropertyImage(img: {
+  id: string;
+  property_id: string;
+  url: string;
+  mime_type: string;
+  size_bytes: number;
+  is_primary: boolean;
+  created_at: Date;
+}) {
+  return {
+    id: img.id,
+    propertyId: img.property_id,
+    storageKey: deriveStorageKey(img.url),
+    url: img.url,
+    originalName: path.basename(img.url),
+    mimeType: img.mime_type,
+    sizeBytes: img.size_bytes,
+    isPrimary: img.is_primary,
+    sortOrder: 0,
+    createdAt: img.created_at,
+  };
+}
+
+function mapPropertyResponse(property: {
+  id: string;
+  owner_id: string;
+  title: string;
+  description: string;
+  purpose: string;
+  property_type: string;
+  price: Prisma.Decimal | string | number;
+  currency: string;
+  area_sqm: Prisma.Decimal | string | number;
+  rooms: number;
+  age_years: number;
+  location_city: string;
+  location_district: string;
+  status: PropertyStatus;
+  created_at: Date;
+  updated_at: Date;
+  owner?: { id: string; full_name: string; email?: string; phone: string | null; role: Role };
+  images?: {
+    id: string;
+    property_id: string;
+    url: string;
+    mime_type: string;
+    size_bytes: number;
+    is_primary: boolean;
+    created_at: Date;
+  }[];
+  _count?: { inquiries: number; reports: number };
+}) {
+  return {
+    id: property.id,
+    ownerId: property.owner_id,
+    title: property.title,
+    description: property.description,
+    propertyType: property.property_type,
+    purpose: property.purpose,
+    price: property.price !== null && property.price !== undefined ? property.price.toString() : null,
+    currency: property.currency,
+    city: property.location_city,
+    district: property.location_district,
+    address: null,
+    areaSqm:
+      property.area_sqm !== null && property.area_sqm !== undefined
+        ? property.area_sqm.toString()
+        : null,
+    rooms: property.rooms,
+    bathrooms: null,
+    propertyAge: property.age_years,
+    finishingCondition: null,
+    facilities: [],
+    status: property.status,
+    moderationNote: null,
+    moderatedById: null,
+    moderatedAt: null,
+    createdAt: property.created_at,
+    updatedAt: property.updated_at,
+    owner: property.owner
+      ? {
+          id: property.owner.id,
+          fullName: property.owner.full_name,
+          ...(property.owner.email ? { email: property.owner.email } : {}),
+          phone: property.owner.phone,
+          role: property.owner.role,
+        }
+      : undefined,
+    images: property.images ? property.images.map(mapPropertyImage) : [],
+    ...(property._count ? { _count: property._count } : {}),
+  };
+}
+
+function mapInquiryResponse(inq: {
+  id: string;
+  property_id: string | null;
+  sender_id: string;
+  receiver_id: string;
+  message: string;
+  status: string;
+  created_at: Date;
+  property?: { id: string; title: string; location_city: string; status: PropertyStatus } | null;
+  sender?: { id: string; full_name: string; email: string; phone: string | null };
+}) {
+  return {
+    id: inq.id,
+    propertyId: inq.property_id,
+    senderId: inq.sender_id,
+    receiverId: inq.receiver_id,
+    message: inq.message,
+    contact: inq.sender?.phone ?? inq.sender?.email ?? null,
+    status: inq.status,
+    createdAt: inq.created_at,
+    updatedAt: inq.created_at,
+    property: inq.property
+      ? {
+          id: inq.property.id,
+          title: inq.property.title,
+          city: inq.property.location_city,
+          status: inq.property.status,
+        }
+      : null,
+    sender: inq.sender
+      ? {
+          id: inq.sender.id,
+          fullName: inq.sender.full_name,
+          email: inq.sender.email,
+          phone: inq.sender.phone,
+        }
+      : undefined,
+  };
+}
+
+function readCount(count: unknown): number {
+  if (count && typeof count === 'object' && '_all' in count) {
+    const value = (count as { _all?: number })._all;
+    return typeof value === 'number' ? value : 0;
   }
-  return cleaned;
+  return 0;
 }
 
 @Injectable()
@@ -89,18 +220,18 @@ export class PropertiesService {
       where.OR = [
         { title: { contains: term, mode: 'insensitive' } },
         { description: { contains: term, mode: 'insensitive' } },
-        { city: { contains: term, mode: 'insensitive' } },
-        { district: { contains: term, mode: 'insensitive' } },
+        { location_city: { contains: term, mode: 'insensitive' } },
+        { location_district: { contains: term, mode: 'insensitive' } },
       ];
     }
     if (query.city?.trim()) {
-      where.city = { contains: query.city.trim(), mode: 'insensitive' };
+      where.location_city = { contains: query.city.trim(), mode: 'insensitive' };
     }
     if (query.district?.trim()) {
-      where.district = { contains: query.district.trim(), mode: 'insensitive' };
+      where.location_district = { contains: query.district.trim(), mode: 'insensitive' };
     }
     if (query.propertyType) {
-      where.propertyType = query.propertyType;
+      where.property_type = query.propertyType;
     }
     if (query.purpose) {
       where.purpose = query.purpose;
@@ -112,7 +243,7 @@ export class PropertiesService {
       };
     }
     if (query.minArea !== undefined || query.maxArea !== undefined) {
-      where.areaSqm = {
+      where.area_sqm = {
         ...(query.minArea !== undefined ? { gte: query.minArea } : {}),
         ...(query.maxArea !== undefined ? { lte: query.maxArea } : {}),
       };
@@ -120,13 +251,16 @@ export class PropertiesService {
     if (query.rooms !== undefined) {
       where.rooms = { gte: query.rooms };
     }
-    if (query.bathrooms !== undefined) {
-      where.bathrooms = { gte: query.bathrooms };
-    }
 
     const skip = (query.page - 1) * query.limit;
+    const sortColumn =
+      query.sortBy === 'price'
+        ? 'price'
+        : query.sortBy === 'areaSqm'
+          ? 'area_sqm'
+          : 'created_at';
     const orderBy: Prisma.PropertyOrderByWithRelationInput = {
-      [query.sortBy || 'createdAt']: query.sortOrder || 'desc',
+      [sortColumn]: query.sortOrder || 'desc',
     };
 
     const [items, total] = await this.prisma.$transaction([
@@ -137,12 +271,12 @@ export class PropertiesService {
         orderBy,
         include: {
           images: {
-            orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+            orderBy: [{ is_primary: 'desc' }, { created_at: 'asc' }],
           },
           owner: {
             select: {
               id: true,
-              fullName: true,
+              full_name: true,
               phone: true,
               role: true,
             },
@@ -153,14 +287,14 @@ export class PropertiesService {
     ]);
 
     return {
-      items,
+      items: items.map(mapPropertyResponse),
       meta: buildPaginationMeta(total, query.page, query.limit),
     };
   }
 
   /**
    * Public property details endpoint (consumed by Nasr's details page).
-   * Returns 404 for non-PUBLISHED properties to prevent leaking drafts/rejected listings.
+   * Returns 404 for non-PUBLISHED properties to prevent leaking unapproved listings.
    */
   async findPublicById(id: string) {
     const property = await this.prisma.property.findFirst({
@@ -170,12 +304,12 @@ export class PropertiesService {
       },
       include: {
         images: {
-          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
+          orderBy: [{ is_primary: 'desc' }, { created_at: 'asc' }],
         },
         owner: {
           select: {
             id: true,
-            fullName: true,
+            full_name: true,
             phone: true,
             role: true,
           },
@@ -187,7 +321,7 @@ export class PropertiesService {
       throw new NotFoundException('Published property not found');
     }
 
-    return property;
+    return mapPropertyResponse(property);
   }
 
   async findMine(
@@ -195,7 +329,7 @@ export class PropertiesService {
     query: QueryOwnerPropertiesDto,
   ): Promise<PaginatedResult<unknown>> {
     const where: Prisma.PropertyWhereInput = {
-      ownerId: actor.id,
+      owner_id: actor.id,
     };
 
     if (query.status) {
@@ -205,14 +339,14 @@ export class PropertiesService {
       where.purpose = query.purpose;
     }
     if (query.propertyType) {
-      where.propertyType = query.propertyType;
+      where.property_type = query.propertyType;
     }
     if (query.search?.trim()) {
       const term = query.search.trim();
       where.OR = [
         { title: { contains: term, mode: 'insensitive' } },
-        { city: { contains: term, mode: 'insensitive' } },
-        { district: { contains: term, mode: 'insensitive' } },
+        { location_city: { contains: term, mode: 'insensitive' } },
+        { location_district: { contains: term, mode: 'insensitive' } },
       ];
     }
 
@@ -223,22 +357,22 @@ export class PropertiesService {
         where,
         skip,
         take: query.limit,
-        orderBy: { updatedAt: 'desc' },
+        orderBy: { updated_at: 'desc' },
         include: PROPERTY_INCLUDE,
       }),
       this.prisma.property.count({ where }),
     ]);
 
     return {
-      items,
+      items: items.map(mapPropertyResponse),
       meta: buildPaginationMeta(total, query.page, query.limit),
     };
   }
 
   async getOwnerStats(actor: AuthenticatedUser) {
-    const ownerFilter = actor.role === Role.ADMIN ? {} : { ownerId: actor.id };
+    const ownerFilter = actor.role === Role.ADMIN ? {} : { owner_id: actor.id };
     const inquiryFilter =
-      actor.role === Role.ADMIN ? {} : { property: { ownerId: actor.id } };
+      actor.role === Role.ADMIN ? {} : { property: { owner_id: actor.id } };
 
     const [byStatusRaw, totalInquiries] = await this.prisma.$transaction([
       this.prisma.property.groupBy({
@@ -251,14 +385,6 @@ export class PropertiesService {
         where: inquiryFilter,
       }),
     ]);
-
-    const readCount = (count: unknown): number => {
-      if (count && typeof count === 'object' && '_all' in count) {
-        const value = (count as { _all?: number })._all;
-        return typeof value === 'number' ? value : 0;
-      }
-      return 0;
-    };
 
     const byStatus = Object.values(PropertyStatus).reduce(
       (acc, s) => ({ ...acc, [s]: 0 }),
@@ -277,7 +403,6 @@ export class PropertiesService {
       published: byStatus[PropertyStatus.PUBLISHED],
       pending: byStatus[PropertyStatus.PENDING],
       rejected: byStatus[PropertyStatus.REJECTED],
-      draft: byStatus[PropertyStatus.DRAFT],
       inactive: byStatus[PropertyStatus.INACTIVE],
       totalInquiries,
       byStatus,
@@ -293,45 +418,41 @@ export class PropertiesService {
       throw new NotFoundException('Property not found');
     }
     assertCanManageProperty(property, actor);
-    return property;
+    return mapPropertyResponse(property);
   }
 
   async create(dto: CreatePropertyDto, actor: AuthenticatedUser, meta?: RequestMeta) {
-    const facilities = normalizeFacilities(dto.facilities);
-    let initialStatus: PropertyStatus = PropertyStatus.DRAFT;
+    const initialStatus: PropertyStatus =
+      dto.submitForReview === false ? PropertyStatus.INACTIVE : PropertyStatus.PENDING;
 
-    if (dto.submitForReview) {
+    if (initialStatus === PropertyStatus.PENDING) {
       assertReadyForSubmission({
         title: dto.title,
         description: dto.description,
-        propertyType: dto.propertyType,
+        property_type: dto.propertyType,
         purpose: dto.purpose,
         price: dto.price,
-        city: dto.city,
-        areaSqm: dto.areaSqm,
+        location_city: dto.city,
+        location_district: dto.district,
+        area_sqm: dto.areaSqm,
       });
-      initialStatus = PropertyStatus.PENDING;
     }
 
     const created = await this.prisma.property.create({
       data: {
         title: dto.title.trim(),
-        description: dto.description?.trim() || null,
-        propertyType: dto.propertyType,
+        description: dto.description?.trim() || '',
+        property_type: dto.propertyType,
         purpose: dto.purpose,
-        price: dto.price !== undefined ? dto.price : null,
+        price: dto.price !== undefined ? dto.price : 0,
         currency: dto.currency || 'SAR',
-        city: dto.city?.trim() || null,
-        district: dto.district?.trim() || null,
-        address: dto.address?.trim() || null,
-        areaSqm: dto.areaSqm !== undefined ? dto.areaSqm : null,
-        rooms: dto.rooms !== undefined ? dto.rooms : null,
-        bathrooms: dto.bathrooms !== undefined ? dto.bathrooms : null,
-        propertyAge: dto.propertyAge !== undefined ? dto.propertyAge : null,
-        finishingCondition: dto.finishingCondition ?? null,
-        facilities,
+        location_city: dto.city?.trim() || 'Unspecified',
+        location_district: dto.district?.trim() || 'Unspecified',
+        area_sqm: dto.areaSqm !== undefined ? dto.areaSqm : 1,
+        rooms: dto.rooms ?? 0,
+        age_years: dto.propertyAge ?? 0,
         status: initialStatus,
-        ownerId: actor.id,
+        owner_id: actor.id,
       },
       include: PROPERTY_INCLUDE,
     });
@@ -343,14 +464,14 @@ export class PropertiesService {
       entityId: created.id,
       metadata: {
         status: initialStatus,
-        propertyType: created.propertyType,
+        propertyType: created.property_type,
         purpose: created.purpose,
       },
       ipAddress: meta?.ipAddress,
       userAgent: meta?.userAgent,
     });
 
-    return created;
+    return mapPropertyResponse(created);
   }
 
   async update(
@@ -361,7 +482,7 @@ export class PropertiesService {
   ) {
     const existing = await this.prisma.property.findUnique({
       where: { id },
-      select: { id: true, ownerId: true, status: true, moderatedAt: true },
+      select: { id: true, owner_id: true, status: true },
     });
     if (!existing) {
       throw new NotFoundException('Property not found');
@@ -370,20 +491,16 @@ export class PropertiesService {
 
     const data: Prisma.PropertyUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title.trim();
-    if (dto.description !== undefined) data.description = dto.description.trim() || null;
-    if (dto.propertyType !== undefined) data.propertyType = dto.propertyType;
+    if (dto.description !== undefined) data.description = dto.description.trim();
+    if (dto.propertyType !== undefined) data.property_type = dto.propertyType;
     if (dto.purpose !== undefined) data.purpose = dto.purpose;
     if (dto.price !== undefined) data.price = dto.price;
     if (dto.currency !== undefined) data.currency = dto.currency;
-    if (dto.city !== undefined) data.city = dto.city.trim() || null;
-    if (dto.district !== undefined) data.district = dto.district.trim() || null;
-    if (dto.address !== undefined) data.address = dto.address.trim() || null;
-    if (dto.areaSqm !== undefined) data.areaSqm = dto.areaSqm;
+    if (dto.city !== undefined) data.location_city = dto.city.trim();
+    if (dto.district !== undefined) data.location_district = dto.district.trim();
+    if (dto.areaSqm !== undefined) data.area_sqm = dto.areaSqm;
     if (dto.rooms !== undefined) data.rooms = dto.rooms;
-    if (dto.bathrooms !== undefined) data.bathrooms = dto.bathrooms;
-    if (dto.propertyAge !== undefined) data.propertyAge = dto.propertyAge;
-    if (dto.finishingCondition !== undefined) data.finishingCondition = dto.finishingCondition;
-    if (dto.facilities !== undefined) data.facilities = normalizeFacilities(dto.facilities);
+    if (dto.propertyAge !== undefined) data.age_years = dto.propertyAge;
 
     const updated = await this.prisma.property.update({
       where: { id },
@@ -401,7 +518,7 @@ export class PropertiesService {
       userAgent: meta?.userAgent,
     });
 
-    return updated;
+    return mapPropertyResponse(updated);
   }
 
   async submitForReview(id: string, actor: AuthenticatedUser, meta?: RequestMeta) {
@@ -436,7 +553,7 @@ export class PropertiesService {
       userAgent: meta?.userAgent,
     });
 
-    return updated;
+    return mapPropertyResponse(updated);
   }
 
   async updateStatus(
@@ -461,12 +578,7 @@ export class PropertiesService {
 
     const updated = await this.prisma.property.update({
       where: { id },
-      data: {
-        status: nextStatus,
-        ...(actor.role === Role.ADMIN && nextStatus === PropertyStatus.PUBLISHED
-          ? { moderatedById: actor.id, moderatedAt: new Date() }
-          : {}),
-      },
+      data: { status: nextStatus },
       include: PROPERTY_INCLUDE,
     });
 
@@ -480,13 +592,13 @@ export class PropertiesService {
       userAgent: meta?.userAgent,
     });
 
-    return updated;
+    return mapPropertyResponse(updated);
   }
 
   async remove(id: string, actor: AuthenticatedUser, meta?: RequestMeta) {
     const existing = await this.prisma.property.findUnique({
       where: { id },
-      include: { images: { select: { storageKey: true } } },
+      include: { images: { select: { url: true } } },
     });
     if (!existing) {
       throw new NotFoundException('Property not found');
@@ -495,7 +607,9 @@ export class PropertiesService {
 
     await this.prisma.property.delete({ where: { id } });
 
-    await Promise.all(existing.images.map((img) => this.storage.deleteFile(img.storageKey)));
+    await Promise.all(
+      existing.images.map((img) => this.storage.deleteFile(deriveStorageKey(img.url))),
+    );
 
     await this.auditLogs.record({
       actorId: actor.id,
@@ -523,7 +637,7 @@ export class PropertiesService {
 
     const property = await this.prisma.property.findUnique({
       where: { id: propertyId },
-      include: { images: { orderBy: { sortOrder: 'asc' } } },
+      include: { images: { orderBy: { created_at: 'asc' } } },
     });
     if (!property) {
       throw new NotFoundException('Property not found');
@@ -536,7 +650,6 @@ export class PropertiesService {
       );
     }
 
-    // Validate every file before persisting any of them
     for (const file of files) {
       this.storage.validateImageFile(file);
     }
@@ -545,7 +658,7 @@ export class PropertiesService {
       files.map((file) => this.storage.savePropertyImage(propertyId, file)),
     );
 
-    const hasPrimaryAlready = property.images.some((img) => img.isPrimary);
+    const hasPrimaryAlready = property.images.some((img) => img.is_primary);
     const parsedPrimaryIndex =
       primaryIndexRaw !== undefined && primaryIndexRaw !== ''
         ? Number.parseInt(primaryIndexRaw, 10)
@@ -559,13 +672,11 @@ export class PropertiesService {
           ? -1
           : 0;
 
-    const startOrder = property.images.length;
-
     const createdImages = await this.prisma.$transaction(async (tx) => {
       if (chooseNewPrimaryIndex >= 0 && hasPrimaryAlready) {
         await tx.propertyImage.updateMany({
-          where: { propertyId, isPrimary: true },
-          data: { isPrimary: false },
+          where: { property_id: propertyId, is_primary: true },
+          data: { is_primary: false },
         });
       }
 
@@ -574,14 +685,11 @@ export class PropertiesService {
         const file = stored[i];
         const record = await tx.propertyImage.create({
           data: {
-            propertyId,
-            storageKey: file.storageKey,
+            property_id: propertyId,
             url: file.url,
-            originalName: file.originalName,
-            mimeType: file.mimeType,
-            sizeBytes: file.sizeBytes,
-            isPrimary: i === chooseNewPrimaryIndex,
-            sortOrder: startOrder + i,
+            mime_type: file.mimeType,
+            size_bytes: file.sizeBytes,
+            is_primary: i === chooseNewPrimaryIndex,
           },
         });
         records.push(record);
@@ -599,7 +707,7 @@ export class PropertiesService {
       userAgent: meta?.userAgent,
     });
 
-    return createdImages;
+    return createdImages.map(mapPropertyImage);
   }
 
   async setPrimaryImage(
@@ -610,7 +718,7 @@ export class PropertiesService {
   ) {
     const property = await this.prisma.property.findUnique({
       where: { id: propertyId },
-      select: { id: true, ownerId: true },
+      select: { id: true, owner_id: true },
     });
     if (!property) {
       throw new NotFoundException('Property not found');
@@ -618,7 +726,7 @@ export class PropertiesService {
     assertCanManageProperty(property, actor);
 
     const image = await this.prisma.propertyImage.findFirst({
-      where: { id: imageId, propertyId },
+      where: { id: imageId, property_id: propertyId },
     });
     if (!image) {
       throw new NotFoundException('Property image not found');
@@ -626,12 +734,12 @@ export class PropertiesService {
 
     await this.prisma.$transaction([
       this.prisma.propertyImage.updateMany({
-        where: { propertyId },
-        data: { isPrimary: false },
+        where: { property_id: propertyId },
+        data: { is_primary: false },
       }),
       this.prisma.propertyImage.update({
         where: { id: imageId },
-        data: { isPrimary: true },
+        data: { is_primary: true },
       }),
     ]);
 
@@ -645,10 +753,11 @@ export class PropertiesService {
       userAgent: meta?.userAgent,
     });
 
-    return this.prisma.propertyImage.findMany({
-      where: { propertyId },
-      orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+    const images = await this.prisma.propertyImage.findMany({
+      where: { property_id: propertyId },
+      orderBy: [{ is_primary: 'desc' }, { created_at: 'asc' }],
     });
+    return images.map(mapPropertyImage);
   }
 
   async deleteImage(
@@ -659,7 +768,7 @@ export class PropertiesService {
   ) {
     const property = await this.prisma.property.findUnique({
       where: { id: propertyId },
-      select: { id: true, ownerId: true },
+      select: { id: true, owner_id: true },
     });
     if (!property) {
       throw new NotFoundException('Property not found');
@@ -667,7 +776,7 @@ export class PropertiesService {
     assertCanManageProperty(property, actor);
 
     const image = await this.prisma.propertyImage.findFirst({
-      where: { id: imageId, propertyId },
+      where: { id: imageId, property_id: propertyId },
     });
     if (!image) {
       throw new NotFoundException('Property image not found');
@@ -675,21 +784,21 @@ export class PropertiesService {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.propertyImage.delete({ where: { id: imageId } });
-      if (image.isPrimary) {
+      if (image.is_primary) {
         const nextImage = await tx.propertyImage.findFirst({
-          where: { propertyId },
-          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+          where: { property_id: propertyId },
+          orderBy: { created_at: 'asc' },
         });
         if (nextImage) {
           await tx.propertyImage.update({
             where: { id: nextImage.id },
-            data: { isPrimary: true },
+            data: { is_primary: true },
           });
         }
       }
     });
 
-    await this.storage.deleteFile(image.storageKey);
+    await this.storage.deleteFile(deriveStorageKey(image.url));
 
     await this.auditLogs.record({
       actorId: actor.id,
@@ -709,8 +818,8 @@ export class PropertiesService {
     query: QueryOwnerInquiriesDto,
   ): Promise<PaginatedResult<unknown>> {
     const where: Prisma.InquiryWhereInput = {
-      ...(actor.role === Role.ADMIN ? {} : { property: { ownerId: actor.id } }),
-      ...(query.propertyId ? { propertyId: query.propertyId } : {}),
+      ...(actor.role === Role.ADMIN ? {} : { property: { owner_id: actor.id } }),
+      ...(query.propertyId ? { property_id: query.propertyId } : {}),
     };
 
     const skip = (query.page - 1) * query.limit;
@@ -720,13 +829,13 @@ export class PropertiesService {
         where,
         skip,
         take: query.limit,
-        orderBy: { createdAt: 'desc' },
+        orderBy: { created_at: 'desc' },
         include: {
           property: {
-            select: { id: true, title: true, city: true, status: true },
+            select: { id: true, title: true, location_city: true, status: true },
           },
           sender: {
-            select: { id: true, fullName: true, email: true, phone: true },
+            select: { id: true, full_name: true, email: true, phone: true },
           },
         },
       }),
@@ -734,7 +843,7 @@ export class PropertiesService {
     ]);
 
     return {
-      items,
+      items: items.map(mapInquiryResponse),
       meta: buildPaginationMeta(total, query.page, query.limit),
     };
   }
@@ -746,14 +855,14 @@ export class PropertiesService {
   ): Promise<PaginatedResult<unknown>> {
     const property = await this.prisma.property.findUnique({
       where: { id: propertyId },
-      select: { id: true, ownerId: true },
+      select: { id: true, owner_id: true },
     });
     if (!property) {
       throw new NotFoundException('Property not found');
     }
     assertCanManageProperty(property, actor);
 
-    const where: Prisma.InquiryWhereInput = { propertyId };
+    const where: Prisma.InquiryWhereInput = { property_id: propertyId };
     const skip = (query.page - 1) * query.limit;
 
     const [items, total] = await this.prisma.$transaction([
@@ -761,13 +870,13 @@ export class PropertiesService {
         where,
         skip,
         take: query.limit,
-        orderBy: { createdAt: 'desc' },
+        orderBy: { created_at: 'desc' },
         include: {
           property: {
-            select: { id: true, title: true, city: true, status: true },
+            select: { id: true, title: true, location_city: true, status: true },
           },
           sender: {
-            select: { id: true, fullName: true, email: true, phone: true },
+            select: { id: true, full_name: true, email: true, phone: true },
           },
         },
       }),
@@ -775,7 +884,7 @@ export class PropertiesService {
     ]);
 
     return {
-      items,
+      items: items.map(mapInquiryResponse),
       meta: buildPaginationMeta(total, query.page, query.limit),
     };
   }

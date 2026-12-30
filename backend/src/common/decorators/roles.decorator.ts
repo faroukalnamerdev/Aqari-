@@ -1,9 +1,10 @@
 import { SetMetadata } from '@nestjs/common';
+import { Role } from '@prisma/client';
 
 export const ROLES_KEY = 'roles';
 
 /**
  * RBAC metadata decorator for presentation-layer controllers/routes.
- * TODO: Replace string[] with shared Role enum once Prisma client is generated.
+ * Backed directly by the Prisma Role enum.
  */
-export const Roles = (...roles: string[]) => SetMetadata(ROLES_KEY, roles);
+export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);

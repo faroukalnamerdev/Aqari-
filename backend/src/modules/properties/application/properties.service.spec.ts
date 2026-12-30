@@ -1,5 +1,5 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { ListingPurpose, PropertyStatus, PropertyType, Role, UserStatus } from '@prisma/client';
+import { PropertyPurpose, PropertyStatus, PropertyType, Role } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import { StorageService } from '../../../infrastructure/storage/storage.service';
 import { AuditLogsService } from '../../audit-logs/application/audit-logs.service';
@@ -10,7 +10,7 @@ const ownerActor = {
   email: 'owner@example.com',
   fullName: 'Ahmed Owner',
   role: Role.OWNER,
-  status: UserStatus.ACTIVE,
+  isActive: true,
 };
 
 const otherOwner = {
@@ -18,7 +18,7 @@ const otherOwner = {
   email: 'other@example.com',
   fullName: 'Other Owner',
   role: Role.OWNER,
-  status: UserStatus.ACTIVE,
+  isActive: true,
 };
 
 describe('PropertiesService', () => {
@@ -111,25 +111,29 @@ describe('PropertiesService', () => {
 
   it('findPublicById throws 404 when listing is not published', async () => {
     prisma.property.findFirst.mockResolvedValue(null);
-    await expect(service.findPublicById('draft-id')).rejects.toThrow(NotFoundException);
+    await expect(service.findPublicById('pending-id')).rejects.toThrow(NotFoundException);
   });
 
-  it('creates a DRAFT listing when submitForReview is false', async () => {
+  it('creates an INACTIVE draft listing when submitForReview is false', async () => {
     prisma.property.create.mockImplementation(async ({ data }) => ({
       id: 'prop-1',
       ...data,
+      created_at: new Date(),
+      updated_at: new Date(),
+      images: [],
     }));
 
     const result = await service.create(
       {
         title: 'Garden Apartment',
         propertyType: PropertyType.APARTMENT,
-        purpose: ListingPurpose.RENT,
+        purpose: PropertyPurpose.RENT,
+        submitForReview: false,
       },
       ownerActor,
     );
 
-    expect(result.status).toBe(PropertyStatus.DRAFT);
+    expect(result.status).toBe(PropertyStatus.INACTIVE);
     expect(result.ownerId).toBe(ownerActor.id);
     expect(auditLogs.record).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'PROPERTY_CREATED', entityId: 'prop-1' }),
@@ -140,6 +144,9 @@ describe('PropertiesService', () => {
     prisma.property.create.mockImplementation(async ({ data }) => ({
       id: 'prop-2',
       ...data,
+      created_at: new Date(),
+      updated_at: new Date(),
+      images: [],
     }));
 
     const result = await service.create(
@@ -147,10 +154,11 @@ describe('PropertiesService', () => {
         title: 'Luxury Villa in Olaya',
         description: 'Modern 5 bedroom villa with private pool and parking.',
         propertyType: PropertyType.VILLA,
-        purpose: ListingPurpose.SALE,
+        purpose: PropertyPurpose.SALE,
         price: 3800000,
         currency: 'SAR',
         city: 'Riyadh',
+        district: 'Olaya',
         areaSqm: 500,
         submitForReview: true,
       },
@@ -166,9 +174,8 @@ describe('PropertiesService', () => {
   it('rejects update when caller does not own the property', async () => {
     prisma.property.findUnique.mockResolvedValue({
       id: 'prop-1',
-      ownerId: ownerActor.id,
-      status: PropertyStatus.DRAFT,
-      moderatedAt: null,
+      owner_id: ownerActor.id,
+      status: PropertyStatus.PENDING,
     });
 
     await expect(
@@ -180,10 +187,9 @@ describe('PropertiesService', () => {
     prisma.property.findUnique.mockResolvedValue({
       id: 'prop-1',
       title: 'Villa',
-      ownerId: ownerActor.id,
-      status: PropertyStatus.DRAFT,
-      moderatedAt: null,
-      images: [{ storageKey: 'properties/prop-1/img1.jpg' }],
+      owner_id: ownerActor.id,
+      status: PropertyStatus.INACTIVE,
+      images: [{ url: '/uploads/properties/prop-1/img1.jpg' }],
     });
     prisma.property.delete.mockResolvedValue({});
 
@@ -197,7 +203,7 @@ describe('PropertiesService', () => {
       { status: PropertyStatus.PUBLISHED, _count: { _all: 3 } },
       { status: PropertyStatus.PENDING, _count: { _all: 2 } },
       { status: PropertyStatus.REJECTED, _count: { _all: 1 } },
-      { status: PropertyStatus.DRAFT, _count: { _all: 1 } },
+      { status: PropertyStatus.INACTIVE, _count: { _all: 1 } },
     ]);
     prisma.inquiry.count.mockResolvedValue(9);
 
@@ -207,40 +213,38 @@ describe('PropertiesService', () => {
       published: 3,
       pending: 2,
       rejected: 1,
-      draft: 1,
-      inactive: 0,
+      inactive: 1,
       totalInquiries: 9,
       byStatus: {
-        DRAFT: 1,
         PENDING: 2,
         PUBLISHED: 3,
         REJECTED: 1,
-        INACTIVE: 0,
+        INACTIVE: 1,
       },
     });
   });
 
   it('promotes next remaining image to primary when deleting the primary image', async () => {
-    prisma.property.findUnique.mockResolvedValue({ id: 'prop-1', ownerId: ownerActor.id });
+    prisma.property.findUnique.mockResolvedValue({ id: 'prop-1', owner_id: ownerActor.id });
     prisma.propertyImage.findFirst
       .mockResolvedValueOnce({
         id: 'img-1',
-        propertyId: 'prop-1',
-        storageKey: 'properties/prop-1/img1.png',
-        isPrimary: true,
+        property_id: 'prop-1',
+        url: '/uploads/properties/prop-1/img1.png',
+        is_primary: true,
       })
       .mockResolvedValueOnce({
         id: 'img-2',
-        propertyId: 'prop-1',
-        storageKey: 'properties/prop-1/img2.png',
-        isPrimary: false,
+        property_id: 'prop-1',
+        url: '/uploads/properties/prop-1/img2.png',
+        is_primary: false,
       });
 
     await service.deleteImage('prop-1', 'img-1', ownerActor);
 
     expect(prisma.propertyImage.update).toHaveBeenCalledWith({
       where: { id: 'img-2' },
-      data: { isPrimary: true },
+      data: { is_primary: true },
     });
     expect(storage.deleteFile).toHaveBeenCalledWith('properties/prop-1/img1.png');
   });

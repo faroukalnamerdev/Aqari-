@@ -1,5 +1,1 @@
-/**
- * Application Layer — DTOs (audit-logs)
- * TODO: Export request/response DTO classes decorated with class-validator & class-transformer.
- */
-export {};
+export * from './query-audit-logs.dto';

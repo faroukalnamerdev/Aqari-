@@ -14,15 +14,10 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import {
-  FinishingCondition,
-  ListingPurpose,
-  PropertyStatus,
-  PropertyType,
-} from '@prisma/client';
+import { PropertyPurpose, PropertyStatus, PropertyType } from '@prisma/client';
 import { PaginationQueryDto } from '../../../../common/dto/pagination.dto';
 
-export const ALLOWED_CURRENCIES = ['SAR', 'USD', 'AED', 'EGP', 'EUR', 'GBP'] as const;
+export const ALLOWED_CURRENCIES = ['SAR', 'YER', 'USD', 'AED', 'EGP', 'EUR', 'GBP'] as const;
 
 export class CreatePropertyDto {
   @IsString()
@@ -38,8 +33,8 @@ export class CreatePropertyDto {
   @IsEnum(PropertyType)
   propertyType: PropertyType;
 
-  @IsEnum(ListingPurpose)
-  purpose: ListingPurpose;
+  @IsEnum(PropertyPurpose)
+  purpose: PropertyPurpose;
 
   @IsOptional()
   @Type(() => Number)
@@ -70,7 +65,7 @@ export class CreatePropertyDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
+  @Min(0.01)
   areaSqm?: number;
 
   @IsOptional()
@@ -95,8 +90,9 @@ export class CreatePropertyDto {
   propertyAge?: number;
 
   @IsOptional()
-  @IsEnum(FinishingCondition)
-  finishingCondition?: FinishingCondition;
+  @IsString()
+  @MaxLength(60)
+  finishingCondition?: string;
 
   @IsOptional()
   @IsArray()
@@ -128,8 +124,8 @@ export class UpdatePropertyDto {
   propertyType?: PropertyType;
 
   @IsOptional()
-  @IsEnum(ListingPurpose)
-  purpose?: ListingPurpose;
+  @IsEnum(PropertyPurpose)
+  purpose?: PropertyPurpose;
 
   @IsOptional()
   @Type(() => Number)
@@ -160,7 +156,7 @@ export class UpdatePropertyDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
+  @Min(0.01)
   areaSqm?: number;
 
   @IsOptional()
@@ -185,8 +181,9 @@ export class UpdatePropertyDto {
   propertyAge?: number;
 
   @IsOptional()
-  @IsEnum(FinishingCondition)
-  finishingCondition?: FinishingCondition;
+  @IsString()
+  @MaxLength(60)
+  finishingCondition?: string;
 
   @IsOptional()
   @IsArray()
@@ -222,8 +219,8 @@ export class QueryPropertiesDto extends PaginationQueryDto {
   propertyType?: PropertyType;
 
   @IsOptional()
-  @IsEnum(ListingPurpose)
-  purpose?: ListingPurpose;
+  @IsEnum(PropertyPurpose)
+  purpose?: PropertyPurpose;
 
   @IsOptional()
   @Type(() => Number)
@@ -281,8 +278,8 @@ export class QueryOwnerPropertiesDto extends PaginationQueryDto {
   status?: PropertyStatus;
 
   @IsOptional()
-  @IsEnum(ListingPurpose)
-  purpose?: ListingPurpose;
+  @IsEnum(PropertyPurpose)
+  purpose?: PropertyPurpose;
 
   @IsOptional()
   @IsEnum(PropertyType)

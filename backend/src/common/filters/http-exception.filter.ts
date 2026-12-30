@@ -4,31 +4,63 @@ import {
   ExceptionFilter,
   HttpException,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
+import { Request, Response } from 'express';
 
 /**
- * Global HTTP exception filter skeleton.
- * TODO: Standardize JSON error envelope and correlate with audit/request logging.
+ * Global HTTP exception filter producing a consistent JSON error envelope
+ * without leaking internal stack traces or secrets in responses.
  */
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger(HttpExceptionFilter.name);
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
-    const response = ctx.getResponse<{
-      status: (code: number) => { json: (body: unknown) => void };
-    }>();
-    const request = ctx.getRequest<{ url?: string }>();
+    const response = ctx.getResponse<Response>();
+    const request = ctx.getRequest<Request>();
 
-    const status =
-      exception instanceof HttpException
-        ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+    let status = HttpStatus.INTERNAL_SERVER_ERROR;
+    let message: string = 'Internal server error';
+    let errors: string[] | undefined;
+    let code = 'INTERNAL_SERVER_ERROR';
+
+    if (exception instanceof HttpException) {
+      status = exception.getStatus();
+      code = HttpStatus[status] ?? 'HTTP_EXCEPTION';
+      const exceptionResponse = exception.getResponse();
+
+      if (typeof exceptionResponse === 'string') {
+        message = exceptionResponse;
+      } else if (typeof exceptionResponse === 'object' && exceptionResponse !== null) {
+        const body = exceptionResponse as Record<string, unknown>;
+        if (Array.isArray(body.message)) {
+          errors = body.message.map(String);
+          message = 'Validation failed';
+          code = 'VALIDATION_ERROR';
+        } else if (typeof body.message === 'string') {
+          message = body.message;
+        }
+        if (typeof body.code === 'string') {
+          code = body.code;
+        }
+      }
+    } else if (exception instanceof Error) {
+      this.logger.error(
+        `Unhandled exception on ${request.method} ${request.url}: ${exception.message}`,
+        exception.stack,
+      );
+    }
 
     response.status(status).json({
+      success: false,
       statusCode: status,
+      code,
+      message,
+      ...(errors ? { errors } : {}),
       path: request.url,
       timestamp: new Date().toISOString(),
-      message: 'TODO: Format exception payload',
     });
   }
 }

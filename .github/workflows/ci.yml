@@ -18,8 +18,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      # TODO: Configure dependency caching, install, Prisma generate, lint, typecheck, test, build
-      - run: echo "TODO: Backend CI steps (install, lint, typecheck, test, build)"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run prisma:generate
+      - run: npm run typecheck
+      - run: npm test -- --runInBand
+      - run: npm run build
 
   frontend:
     name: Frontend (React)
@@ -32,5 +37,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      # TODO: Configure dependency caching, install, lint, typecheck, test, build
-      - run: echo "TODO: Frontend CI steps (install, lint, typecheck, test, build)"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
